@@ -145,6 +145,9 @@ td.r,th.r{text-align:right}
 .upd{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:8px;min-height:110px;border-radius:8px;background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--tc);font-size:12px;min-width:0}
 .upd:hover{border-color:var(--muted);border-top-color:var(--tc)}.upd:focus-visible{outline:2px solid var(--red);outline-offset:2px}.upd.today{box-shadow:0 0 0 2px var(--red)}
 @media (max-width:760px){.upgrid{grid-template-columns:1fr}.upd{min-height:0}}
+.armsw{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-left:8px;vertical-align:middle;flex:0 0 auto}
+.armsw button{all:unset;cursor:pointer;padding:5px 12px;font:600 12px var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.armsw button.on{background:var(--red);color:#fff}.armsw button:focus-visible{outline:2px solid var(--red);outline-offset:-2px}
 .bday{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:7px 8px;min-height:92px;border-radius:8px;background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--tc);font-size:12px;min-width:0}
 .bday:hover{border-color:var(--muted);border-top-color:var(--tc)}.bday:focus-visible{outline:2px solid var(--red);outline-offset:2px}
 .bday.empty{background:var(--soft);border:1px dashed var(--line);border-top:4px solid var(--line);padding:7px 8px;text-align:left;align-items:stretch}.bday.empty .bd-add{align-self:center;margin-top:14px}.bd-top{display:flex;justify-content:space-between;gap:4px;color:var(--muted);font-size:11px}
@@ -481,6 +484,13 @@ function lastLog(aid){let best=null;for(const l of S.logs)if(l.athlete_id===aid&
 
 /* ============================================================ router + chrome */
 function route(){return (location.hash||'').replace(/^#/,'')}
+/* ---------- two-way pitchers: a second roster record for the other arm (profile.armOf = main id) ---------- */
+const armMain=id=>{const a=athlete(id);return (a&&a.profile&&a.profile.armOf)||id};
+const armAlt=id=>{const m=armMain(id);const x=S.athletes.find(a=>a.profile&&a.profile.armOf===m);return x?(x.id===id?m:x.id):null};
+const armSide=id=>{const a=athlete(id);return a&&a.profile&&a.profile.armOf?(a.profile.arm||'L'):((athlete(armAlt(id)||'')||{}).profile||{}).arm==='R'?'L':'R'};
+function armSwitch(id){const alt=armAlt(id);if(!alt)return '';const me=armSide(id);const R=me==='R'?id:alt,L=me==='L'?id:alt;
+  return `<div class="armsw" role="group" aria-label="Which arm"><button type="button" data-arm="${R}" class="${me==='R'?'on':''}">Right arm</button><button type="button" data-arm="${L}" class="${me==='L'?'on':''}">Left arm</button></div>`}
+function bindArm(onPick){document.querySelectorAll('[data-arm]').forEach(b=>b.onclick=()=>onPick(b.dataset.arm))}
 function go(h){if(location.hash==='#'+h)render();else location.hash=h}
 window.addEventListener('hashchange',()=>{closeLayer();render()});
 
@@ -490,9 +500,11 @@ function chrome(){
   const viewingAthlete=S.me.role==='athlete'||S.viewAs;
   const links=viewingAthlete?[['today','Today'],['history','My log'],['videos','Videos'],['mydata','Pitch data']]:
     [['staff','Staff'],['daily','Daily sheet'],['build','Build program'],['roster','Roster & invites'],['pitchdata','Pitch data'],['setup','Setup']];
+  const curA=viewingAthlete?((b=>S.armShow&&armMain(S.armShow)===armMain(b)?S.armShow:b)(S.viewAs||S.me.athleteId)):null;
   nav.innerHTML=links.map(([h,t])=>`<a href="#${h}" class="${(r===h||(!r&&h===links[0][0])||(h==='staff'&&r.startsWith('p-')))?'on':''}">${t}</a>`).join('')+
-''; 
-  const sw=S.me.role==='coach'?`<label class="viewsw" title="Switch between your view and a pitcher's view"><span>View</span><select id="viewSel" aria-label="View as"><option value="">Coach (admin)</option>${S.athletes.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(a=>`<option value="${a.id}" ${S.viewAs===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>`:'';
+(curA?armSwitch(curA):'');
+  if(curA)bindArm(id=>{S.armShow=id;render()}); 
+  const sw=S.me.role==='coach'?`<label class="viewsw" title="Switch between your view and a pitcher's view"><span>View</span><select id="viewSel" aria-label="View as"><option value="">Coach (admin)</option>${S.athletes.filter(a=>!(a.profile&&a.profile.armOf)).sort((a,b)=>a.name.localeCompare(b.name)).map(a=>`<option value="${a.id}" ${S.viewAs===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>`:'';
   const nUp=S.me.role==='coach'&&!S.viewAs?updatesSince(lastSeen()).length:0;
   who.innerHTML=`${S.me.role==='coach'&&!S.viewAs?`<button class="bell" id="bell" aria-label="${nUp} new updates">Updates${nUp?` <b>${nUp}</b>`:''}</button>`:''}${sw}<span class="em">${esc(S.me.email)}</span>${S.mode==='cloud'?'<button id="chpw">Password</button>':''}<button id="signout">${S.mode==='demo'?'Exit preview':'Sign out'}</button>`;
   const bl=$('#bell');if(bl)bl.onclick=()=>showUpdates(true);
@@ -510,7 +522,7 @@ function chrome(){
 function render(){
   chrome();const app=$('#app');const r=route();
   if(!S.me.role){app.innerHTML=S.mode?noAccessView():loginView();bindLogin();return}
-  if(S.me.role==='athlete'||S.viewAs){const aid=S.viewAs||S.me.athleteId;
+  if(S.me.role==='athlete'||S.viewAs){const base=S.viewAs||S.me.athleteId;const aid=S.armShow&&armMain(S.armShow)===armMain(base)?S.armShow:base;
     if(r==='history')return athleteHistory(aid);if(r==='mydata')return athleteData(aid);if(r==='videos')return athleteVideos(aid);return athleteToday(aid)}
   if(r.startsWith('p-'))return playerPage(r.slice(2));
   if(r==='build')return builderView();
@@ -717,9 +729,9 @@ function playerPage(id){
   const tabs=[['program','Program'],['pitch','Pitch data'],['log','Log'],['videos','Videos'],['cards','Program cards'],['rtt','Return to throw'],['files','Files & original sheet']];
   $('#app').innerHTML=`<div class="stack">
     <div class="spread"><div><a href="#staff" class="sub" style="font-size:13px;text-decoration:none">← Staff</a>
-      <h1>${esc(a.name)}</h1>
+      <div class="row" style="gap:10px;align-items:center"><h1>${esc(a.name)}</h1>${armSwitch(a.id)}</div>
       <div class="row" style="margin-top:6px">${a.role?`<span class="pill role">${a.role==='SP'?'Starter':'Reliever'}</span>`:'<span class="pill">Role not set</span>'}
-        ${a.email?`<span class="pill good">Invited · ${esc(a.email)}</span>`:`<span class="pill warn">No email yet</span>`}</div>
+        ${a.profile&&a.profile.armOf?`<span class="pill">Uses ${esc(athlete(a.profile.armOf).name)}'s login</span>`:a.email?`<span class="pill good">Invited · ${esc(a.email)}</span>`:`<span class="pill warn">No email yet</span>`}</div>
       ${a.role_note?`<p class="sub prose" style="margin:8px 0 0">${esc(a.role_note)}</p>`:''}</div>
       <div class="row"><button class="btn" id="viewAs">See his view</button><a class="btn primary" href="#build" id="buildFor">Build program</a></div></div>
     ${goalsBanner(a,true)}
@@ -732,7 +744,8 @@ function playerPage(id){
     <div class="tabs" id="ptabs">${tabs.map(([k,t])=>`<button data-t="${k}" class="${PTAB===k?'on':''}">${t}</button>`).join('')}</div>
     <div id="ptab"></div>
   </div>`;
-  $('#viewAs').onclick=()=>{S.viewAs=a.id;go('today')};
+  $('#viewAs').onclick=()=>{S.viewAs=armMain(a.id);S.armShow=a.id;go('today')};
+  bindArm(id=>{PTAB=PTAB;go('p-'+id)});
   const eg=$('#editGoals');if(eg)eg.onclick=()=>goalsEditor(a);const et=$('#editTargets');if(et)et.onclick=()=>targetsEditor(a);
   $('#buildFor').onclick=e=>{e.preventDefault();BUILD.athletes=new Set([a.id]);go('build')};
   document.querySelectorAll('#ptabs button').forEach(b=>b.onclick=()=>{PTAB=b.dataset.t;playerPage(id)});
@@ -1467,7 +1480,7 @@ function rosterView(){
       <td><input type="text" data-k="nickname" value="${esc(a.nickname||'')}" style="width:110px"></td>
       <td><select data-k="role"><option value="" ${!a.role?'selected':''}>—</option><option value="SP" ${a.role==='SP'?'selected':''}>Starter</option><option value="RP" ${a.role==='RP'?'selected':''}>Reliever</option></select></td>
       <td class="row" style="flex-wrap:nowrap;gap:4px"><input type="number" step="0.5" data-k="ip" value="${a.targets?.ip??''}" placeholder="IP" style="width:64px"><input type="number" data-k="pitches" value="${a.targets?.pitches??''}" placeholder="P" style="width:64px"></td>
-      <td><input type="email" data-k="email" value="${esc(a.email||'')}" placeholder="name@mail.sacredheart.edu" style="width:100%"></td>
+      <td>${a.profile&&a.profile.armOf?`<span class="sub">Same login as ${esc(athlete(a.profile.armOf).name)}</span><input type="hidden" data-k="email" value="">`:`<input type="email" data-k="email" value="${esc(a.email||'')}" placeholder="name@mail.sacredheart.edu" style="width:100%">`}</td>
       <td data-login="${esc((a.email||'').toLowerCase())}">${a.email?'<span class="sub">…</span>':'<span class="sub">Add an email</span>'}${(a.profile||{}).invitedAt?`<div class="sub" style="font-size:11.5px">Invite emailed ${md(iso(a.profile.invitedAt))}</div>`:''}</td>
       <td class="r" style="white-space:nowrap"><button class="btn small" data-save="${a.id}">Save</button> <button class="btn small" data-inv="${a.id}" ${a.email?'':'disabled'}>Send invite</button> <button class="btn small" data-reset="${a.id}" ${a.email?'':'disabled'}>Reset to team password</button></td></tr>`).join('')}
     </tbody></table></div></div>
